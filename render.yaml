@@ -1,0 +1,80 @@
+# Render blueprint: creates the API and its PostgreSQL database in one step.
+# Render dashboard → New → Blueprint → pick this repository.
+#
+# This is the TEST setup: login needs no SMS (any 6-digit code works), payments
+# and calls run in test mode. Before real members use it, set DEV_AUTH_BYPASS,
+# PAYMENTS_DEV_MODE and CALLS_DEV_MODE to false, NODE_ENV to production, and add
+# the Firebase, Razorpay and Agora keys (see README).
+
+databases:
+  - name: kalyanam-db
+    plan: free
+    region: singapore
+    databaseName: kalyanam
+    user: kalyanam
+
+services:
+  - type: web
+    name: kalyanam-api
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: backend
+    buildCommand: npm ci && npx prisma generate
+    # Applies database changes and adds the sample profiles (safe to repeat), then starts the API
+    startCommand: npx prisma migrate deploy && node prisma/seed.js && node src/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: development
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kalyanam-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_PHONES
+        value: "+919999999999"
+      - key: REQUIRE_APPROVAL
+        value: "false"
+      # Old test login (any 6 digits) is off. For now every number logs in with one code:
+      - key: DEV_AUTH_BYPASS
+        value: "false"
+      - key: FIXED_LOGIN_CODE
+        value: "011011" # switches off by itself once BREVO_API_KEY and EMAIL_FROM are set
+      # Test accounts + Google Play reviewer: log in with TEST_LOGIN_CODE instead of an email code.
+      # Remove the test numbers before launch (they are real-looking 9xxxxxxxxx numbers).
+      - key: TEST_LOGIN_PHONES
+        value: "9000000101,9000000102,9000000103,9000000104,9000000105,9000000106,9000000111,9000000112,9000000113,9000000114,9000000115,9000000116"
+      - key: TEST_LOGIN_CODE
+        sync: false
+      - key: PAYMENTS_DEV_MODE
+        value: "true"
+      - key: CALLS_DEV_MODE
+        value: "true"
+      # Real calls and payments: paste these four in the Render dashboard (Environment).
+      # As soon as a pair is set, test mode for it switches off by itself.
+      - key: AGORA_APP_ID
+        sync: false
+      - key: AGORA_APP_CERTIFICATE
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: MATCH_PRICE_COINS_MALE
+        value: "20"
+      - key: MATCH_PRICE_COINS_FEMALE
+        value: "0"
+      # Email login codes (free Brevo account): set both in the Render dashboard
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      # Optional AI summary for vibe matches: set the key in the Render dashboard
+      - key: ANTHROPIC_API_KEY
+        sync: false

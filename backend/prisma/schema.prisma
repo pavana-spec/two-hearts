@@ -1,0 +1,356 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum AccountStatus {
+  PENDING   // profile created, waiting for admin approval
+  APPROVED  // visible in search
+  BLOCKED   // hidden and cannot use the app
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum InterestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+model User {
+  id          String        @id @default(cuid())
+  phone       String        @unique
+  email       String?       @unique
+  firebaseUid String?       @unique
+  // Company email confirmed with a code (shows a "verified work email" badge)
+  workEmail           String?
+  workEmailVerifiedAt DateTime?
+  premiumUntil        DateTime? // Premium membership (bought with coins)
+  verifiedAt          DateTime? // selfie verification approved by admin (blue badge)
+  rewardPoints        Int       @default(0) // women earn points from gifts
+  lastDailyBonusAt    DateTime? // last free daily coins
+  role        Role          @default(USER)
+  status      AccountStatus @default(PENDING)
+  coinBalance Int           @default(0)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  profile       Profile?
+  sentInterests Interest[] @relation("SentInterests")
+  gotInterests  Interest[] @relation("ReceivedInterests")
+  payments      Payment[]
+  unlocks       ContactUnlock[]
+  callsMade     Call[]          @relation("CallsMade")
+  callsReceived Call[]          @relation("CallsReceived")
+  matchUnlocks  MatchUnlock[]
+}
+
+model Profile {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName          String
+  gender            Gender
+  dateOfBirth       DateTime @db.Date
+  caste             String
+  subCaste          String?
+  occupation        String
+  education         String?
+  city              String
+  state             String?
+  heightCm          Int?
+  familyDescription String
+  about             String?
+  photoUrl          String?
+  photos            String[] @default([]) // gallery, in order: "/api/images/<id>"
+  photosPrivate     Boolean  @default(false) // blur my photos until we match
+  /// Picked from the app's interest list (3–10)
+  interests         String[] @default([])
+  /// Answers to the vibe questions, e.g. {"weekend": "Travel & adventure"}
+  vibe              Json?
+  /// Ideal partner, e.g. {"bodyType": ["Slim"], "style": ["Traditional"]} (empty = any)
+  partnerPrefs      Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([occupation])
+  @@index([caste])
+  @@index([gender])
+  @@index([city])
+}
+
+model Interest {
+  id         String         @id @default(cuid())
+  fromUserId String
+  toUserId   String
+  fromUser   User           @relation("SentInterests", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser     User           @relation("ReceivedInterests", fields: [toUserId], references: [id], onDelete: Cascade)
+  status     InterestStatus @default(PENDING)
+  message    String?
+  superLike  Boolean        @default(false)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  @@unique([fromUserId, toUserId])
+  @@index([toUserId, status])
+}
+
+enum PaymentStatus {
+  CREATED
+  PAID
+  FAILED
+  EXPIRED
+}
+
+/// A payment: unlocking one phone number, or buying a coin pack.
+model Payment {
+  id                String        @id @default(cuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetUserId      String?       // for CONTACT_UNLOCK
+  coins             Int?          // for COINS
+  purpose           String        @default("CONTACT_UNLOCK") // CONTACT_UNLOCK | COINS
+  amountPaise       Int
+  currency          String        @default("INR")
+  provider          String        // RAZORPAY or DEV (test mode)
+  providerRef       String?       @unique // Razorpay payment link id
+  providerPaymentId String?
+  payUrl            String?
+  status            PaymentStatus @default(CREATED)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([userId, targetUserId])
+}
+
+/// A member who may see another member's phone number.
+model ContactUnlock {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetUserId String
+  paymentId    String?
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, targetUserId])
+}
+
+enum CallType {
+  VOICE
+  VIDEO
+}
+
+enum CallStatus {
+  RINGING
+  ACTIVE
+  ENDED
+  DECLINED
+  MISSED
+  CANCELLED
+}
+
+/// An in-app voice or video call (Agora). The caller pays coins per started minute.
+model Call {
+  id              String     @id @default(cuid())
+  callerId        String
+  calleeId        String
+  caller          User       @relation("CallsMade", fields: [callerId], references: [id], onDelete: Cascade)
+  callee          User       @relation("CallsReceived", fields: [calleeId], references: [id], onDelete: Cascade)
+  type            CallType
+  status          CallStatus @default(RINGING)
+  ratePerMin      Int        // (old per-minute pricing, now always 0)
+  price           Int        @default(0) // flat coins for the whole call, charged when answered
+  maxSeconds      Int        // longest the call can last with the caller's coins
+  channelName     String     @unique
+  startedAt       DateTime?
+  endedAt         DateTime?
+  durationSeconds Int?
+  coinsCharged    Int        @default(0)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([calleeId, status])
+  @@index([callerId, status])
+}
+
+/// A member paid coins to see their vibe match with another member (once per pair).
+model MatchUnlock {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetUserId String
+  coins        Int      @default(0)
+  summary      String?
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, targetUserId])
+}
+
+/// One pending email login code per mobile number. The code itself is stored hashed.
+model LoginCode {
+  phone     String   @id
+  email     String
+  codeHash  String
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  sentAt    DateTime @default(now())
+}
+
+/// Uploaded pictures, kept in the database so they survive server restarts.
+model Image {
+  id        String   @id @default(cuid())
+  userId    String
+  mime      String
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Pending company-email confirmation code (stored hashed).
+model WorkEmailCode {
+  userId    String   @id
+  email     String
+  codeHash  String
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  sentAt    DateTime @default(now())
+}
+
+/// Chat message between two matched members.
+model Message {
+  id         String    @id @default(cuid())
+  fromUserId String
+  toUserId   String
+  text       String
+  gift       String?   // gift id when this message is a gift
+  rewardPoints Int     @default(0) // points the receiver earned from this gift
+  createdAt  DateTime  @default(now())
+  readAt     DateTime?
+
+  @@index([fromUserId, toUserId, createdAt])
+  @@index([toUserId, readAt])
+}
+
+/// A member paid (once) to chat with another member.
+model ChatUnlock {
+  id           String   @id @default(cuid())
+  userId       String
+  targetUserId String
+  coins        Int
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, targetUserId])
+}
+
+/// A man paid to see who liked him (one liker).
+model LikeReveal {
+  id           String   @id @default(cuid())
+  userId       String
+  targetUserId String
+  coins        Int
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, targetUserId])
+}
+
+/// Today's Top Picks unlocked (day = YYYY-MM-DD, India time).
+model TopPicksUnlock {
+  userId    String
+  day       String
+  coins     Int
+  createdAt DateTime @default(now())
+
+  @@id([userId, day])
+}
+
+/// Coins spent on perks (super likes, gifts, rewinds, premium …) for the admin totals.
+model CoinSpend {
+  id        String   @id @default(cuid())
+  userId    String
+  kind      String   // SUPER_LIKE | REVEAL | REWIND | TOP_PICKS | GIFT | PREMIUM | CHAT
+  coins     Int
+  createdAt DateTime @default(now())
+
+  @@index([userId, kind, createdAt])
+}
+
+/// Member A blocked member B: they never see each other again.
+model Block {
+  id        String   @id @default(cuid())
+  userId    String
+  blockedId String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, blockedId])
+  @@index([blockedId])
+}
+
+/// A report about a member, for the admin to review.
+model Report {
+  id         String   @id @default(cuid())
+  reporterId String
+  reportedId String
+  reason     String
+  details    String?
+  status     String   @default("OPEN") // OPEN | RESOLVED
+  createdAt  DateTime @default(now())
+
+  @@index([status, createdAt])
+}
+
+/// "Delete my account" requests sent from the public web page (the admin deletes the account).
+model DeletionRequest {
+  id        String    @id @default(cuid())
+  phone     String
+  email     String?
+  reason    String?
+  status    String    @default("OPEN") // OPEN | DONE | DISMISSED
+  createdAt DateTime  @default(now())
+  doneAt    DateTime?
+
+  @@index([status, createdAt])
+}
+
+/// Selfie verification: a live selfie copying a pose, reviewed by the admin.
+model Verification {
+  id         String    @id @default(cuid())
+  userId     String
+  imageId    String
+  pose       String
+  status     String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  note       String?
+  createdAt  DateTime  @default(now())
+  reviewedAt DateTime?
+
+  @@index([status, createdAt])
+  @@index([userId])
+}
+
+/// A woman's request to cash out reward points to UPI. The admin pays manually.
+model Payout {
+  id        String    @id @default(cuid())
+  userId    String
+  points    Int
+  amountInr Int
+  upiId     String
+  status    String    @default("REQUESTED") // REQUESTED | PAID | REJECTED
+  note      String?
+  createdAt DateTime  @default(now())
+  paidAt    DateTime?
+
+  @@index([userId])
+  @@index([status, createdAt])
+}

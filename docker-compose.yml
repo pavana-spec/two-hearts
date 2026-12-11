@@ -1,0 +1,28 @@
+# Runs PostgreSQL + the API on one server:  docker compose up -d
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: matrimony
+      POSTGRES_PASSWORD: change-this-db-password
+      POSTGRES_DB: matrimony
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on: [db]
+    ports:
+      - "4000:4000"
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgresql://matrimony:change-this-db-password@db:5432/matrimony?schema=public
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - uploads:/data/uploads
+
+volumes:
+  dbdata:
+  uploads:
